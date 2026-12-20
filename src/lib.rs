@@ -373,6 +373,41 @@ mod test {
         members.body.len() == 1;
     });
 
+    test!(should_parse_interface_with_async_iterable { "
+        interface ReadableStream {
+          static ReadableStream from(async_sequence<any> asyncIterable);
+          async_iterable<any>(optional ReadableStreamIteratorOptions options = {});
+        };
+    " =>
+        "";
+        InterfaceDefinition;
+        identifier.0 == "ReadableStream";
+        members.body.len() == 2;
+    });
+
+    test!(should_parse_interface_with_numeric_attributes { "
+        interface HTMLProgressElement : HTMLElement {
+          [CEReactions, ReflectPositive, ReflectDefault=1.0] attribute double max;
+          [CEReactions, Reflect, ReflectDefault=1, ReflectRange=(1, 1000)] attribute unsigned long span;
+        };
+    " =>
+        "";
+        InterfaceDefinition;
+        identifier.0 == "HTMLProgressElement";
+        members.body.len() == 2;
+    });
+
+    test!(should_parse_dictionary_with_attributed_type_argument { "
+        dictionary MLOperandDescriptor {
+          required sequence<[EnforceRange] unsigned long> shape;
+        };
+    " =>
+        "";
+        DictionaryDefinition;
+        identifier.0 == "MLOperandDescriptor";
+        members.body.len() == 1;
+    });
+
     test!(should_parse_callback_interface {"
         callback interface Options {
           attribute DOMString? option1;

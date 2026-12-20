@@ -115,6 +115,12 @@ generate_terms_for_names! {
     /// Represents the terminal symbol `async`
     Async => "async",
 
+    /// Represents the terminal symbol `async_iterable`
+    AsyncIterable => "async_iterable",
+
+    /// Represents the terminal symbol `async_sequence`
+    AsyncSequence => "async_sequence",
+
     /// Represents the terminal symbol `attribute`
     Attribute => "attribute",
 
@@ -375,6 +381,12 @@ macro_rules! term {
     };
     (async) => {
         $crate::term::Async
+    };
+    (async_iterable) => {
+        $crate::term::AsyncIterable
+    };
+    (async_sequence) => {
+        $crate::term::AsyncSequence
     };
     (attribute) => {
         $crate::term::Attribute
@@ -645,6 +657,8 @@ mod test {
         or, Or, "or";
         optional, Optional, "optional";
         async_, Async, "async";
+        asynciterable, AsyncIterable, "async_iterable";
+        asyncsequence, AsyncSequence, "async_sequence";
         attribute, Attribute, "attribute";
         callback, Callback, "callback";
         const_, Const, "const";

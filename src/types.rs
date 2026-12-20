@@ -29,6 +29,7 @@ ast_types! {
         DOMString(MayBeNull<term!(DOMString)>),
         USVString(MayBeNull<term!(USVString)>),
         Sequence(MayBeNull<SequenceType<'a>>),
+        AsyncSequence(MayBeNull<AsyncSequenceType<'a>>),
         Object(MayBeNull<term!(object)>),
         Symbol(MayBeNull<term!(symbol)>),
         Error(MayBeNull<term!(Error)>),
@@ -51,22 +52,28 @@ ast_types! {
         Identifier(MayBeNull<Identifier<'a>>),
     }
 
-    /// Parses `sequence<Type>`
+    /// Parses `sequence<AttributedType>`
     struct SequenceType<'a> {
         sequence: term!(sequence),
-        generics: Generics<Box<Type<'a>>>,
+        generics: Generics<Box<AttributedType<'a>>>,
     }
 
-    /// Parses `FrozenArray<Type>`
+    /// Parses `async_sequence<AttributedType>`
+    struct AsyncSequenceType<'a> {
+        async_sequence: term!(async_sequence),
+        generics: Generics<Box<AttributedType<'a>>>,
+    }
+
+    /// Parses `FrozenArray<AttributedType>`
     struct FrozenArrayType<'a> {
         frozen_array: term!(FrozenArray),
-        generics: Generics<Box<Type<'a>>>,
+        generics: Generics<Box<AttributedType<'a>>>,
     }
 
-    /// Parses `ObservableArray<Type>`
+    /// Parses `ObservableArray<AttributedType>`
     struct ObservableArrayType<'a> {
         observable_array: term!(ObservableArray),
-        generics: Generics<Box<Type<'a>>>,
+        generics: Generics<Box<AttributedType<'a>>>,
     }
 
     /// Parses a nullable type. Ex: `object | object??`
@@ -124,10 +131,10 @@ ast_types! {
         }),
     }
 
-    /// Parses `record<StringType, Type>`
+    /// Parses `record<StringType, AttributedType>`
     struct RecordType<'a> {
         record: term!(record),
-        generics: Generics<(Box<RecordKeyType<'a>>, term!(,), Box<Type<'a>>)>,
+        generics: Generics<(Box<RecordKeyType<'a>>, term!(,), Box<AttributedType<'a>>)>,
     }
 
     /// Parses one of the string types `ByteString|DOMString|USVString` or any other type.
@@ -219,6 +226,7 @@ mod test {
             DOMString == "DOMString",
             USVString == "USVString",
             Sequence == "sequence<short>",
+            AsyncSequence == "async_sequence<short>",
             Object == "object",
             Symbol == "symbol",
             Error == "Error",
@@ -325,6 +333,42 @@ mod test {
     test!(should_parse_sequence_type { "sequence<short>" =>
         "";
         SequenceType;
+    });
+
+    test!(should_parse_sequence_type_with_attributed_argument { "sequence<[EnforceRange] unsigned long>" =>
+        "";
+        SequenceType;
+        generics.body.attributes.is_some();
+    });
+
+    test!(should_parse_frozen_array_type_with_attributed_argument { "FrozenArray<[EnforceRange] unsigned long>" =>
+        "";
+        FrozenArrayType;
+        generics.body.attributes.is_some();
+    });
+
+    test!(should_parse_observable_array_type_with_attributed_argument { "ObservableArray<[EnforceRange] unsigned long>" =>
+        "";
+        ObservableArrayType;
+        generics.body.attributes.is_some();
+    });
+
+    test!(should_parse_record_type_with_attributed_value { "record<DOMString, [EnforceRange] unsigned long>" =>
+        "";
+        RecordType;
+        generics.body.2.attributes.is_some();
+    });
+
+    test!(should_parse_async_sequence_type { "async_sequence<short>" =>
+        "";
+        AsyncSequenceType;
+        generics.body.attributes.is_none();
+    });
+
+    test!(should_parse_async_sequence_type_with_attributed_argument { "async_sequence<[EnforceRange] unsigned long>" =>
+        "";
+        AsyncSequenceType;
+        generics.body.attributes.is_some();
     });
 
     test_variants!(
