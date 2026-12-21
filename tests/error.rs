@@ -144,7 +144,7 @@ fn should_compute_line_and_column() {
         (error.offset(), error.expected()),
         (54, Expected::Identifier)
     );
-    assert_eq!(error.line_column(source), (3, 19));
+    assert_eq!((error.line(), error.column()), (3, 19));
 }
 
 #[test]
@@ -152,7 +152,7 @@ fn should_count_a_column_in_characters() {
     let source = "/* é — 😀 */ 5";
     let error = weedle::parse(source).unwrap_err();
     assert_eq!(error.offset(), 18);
-    assert_eq!(error.line_column(source), (1, 13));
+    assert_eq!((error.line(), error.column()), (1, 13));
 }
 
 #[test]
@@ -163,27 +163,75 @@ fn should_compute_line_and_column_with_carriage_returns() {
         (error.offset(), error.expected()),
         (37, Expected::Token(";"))
     );
-    assert_eq!(error.line_column(source), (3, 1));
+    assert_eq!((error.line(), error.column()), (3, 1));
 }
 
 #[test]
-fn should_display_what_was_expected() {
+fn should_display_a_code_frame() {
     let display = |source| weedle::parse(source).unwrap_err().to_string();
-    assert_eq!(display("interface A {}"), "expected `;` at byte 14");
     assert_eq!(
-        display("interface {};"),
-        "expected an identifier at byte 10"
+        display("interface A {}"),
+        "\
+expected `;`
+ --> 1:15
+  |
+1 | interface A {}
+  |               ^"
     );
     assert_eq!(
-        display("interface A { 5 };"),
-        "expected an interface member at byte 14"
+        display("interface A {\n    attribute long x;\n    attribute long;\n};\n"),
+        "\
+expected an identifier
+ --> 3:19
+  |
+1 | interface A {
+2 |     attribute long x;
+3 |     attribute long;
+  |                   ^"
     );
-    assert_eq!(display("enum E { 5 };"), "expected a string at byte 9");
+    // The line the `;` is missing from is in the frame.
+    assert_eq!(
+        display("interface A {\r\n    attribute long x\r\n};\r\n"),
+        "\
+expected `;`
+ --> 3:1
+  |
+1 | interface A {
+2 |     attribute long x
+3 | };
+  | ^"
+    );
+    assert_eq!(
+        display("enum E { 5 };"),
+        "\
+expected a string
+ --> 1:10
+  |
+1 | enum E { 5 };
+  |          ^"
+    );
+}
+
+#[test]
+fn should_frame_the_input_of_a_node() {
+    let error = weedle::argument::Argument::parse("optional long = 5").unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "\
+expected an identifier
+ --> 1:15
+  |
+1 | optional long = 5
+  |               ^"
+    );
 }
 
 #[test]
 fn should_be_an_error() {
     let error: Box<dyn std::error::Error + Send + Sync + 'static> =
         Box::new(weedle::parse("interface").unwrap_err());
-    assert_eq!(error.to_string(), "expected an identifier at byte 9");
+    assert_eq!(
+        error.to_string(),
+        "expected an identifier\n --> 1:10\n  |\n1 | interface\n  |          ^"
+    );
 }

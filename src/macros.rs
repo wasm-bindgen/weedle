@@ -50,7 +50,7 @@ macro_rules! lex {
         let token: ::std::result::Result<_, ()> = $submac!(text, $($args)*);
         match token {
             Ok((rest, o)) => Ok((start.advance_to(rest).skip_whitespace(), o)),
-            Err(_) => Err(start.error(&$expected)),
+            Err(_) => Err(start.fail(&$expected)),
         }
     }};
 }
@@ -228,7 +228,7 @@ macro_rules! separated_nonempty_list {
 
 macro_rules! parser {
     ($submac:ident!( $($args:tt)* )) => {
-        fn parse_at(input: $crate::Cursor<'a>) -> $crate::Result<($crate::Cursor<'a>, Self)> {
+        fn parse_at(input: $crate::Cursor<'a>) -> $crate::Result<($crate::Cursor<'a>, Self), $crate::Failure> {
             $submac!(input, $($args)*)
         }
     };
@@ -442,7 +442,7 @@ macro_rules! __ast_tuple_struct {
         pub struct $name<$($maybe_a)*>(pub $inner);
 
         impl<'a> $crate::Parse<'a> for $name<$($maybe_a)*> {
-            fn parse_at(input: $crate::Cursor<'a>) -> $crate::Result<($crate::Cursor<'a>, Self)> {
+            fn parse_at(input: $crate::Cursor<'a>) -> $crate::Result<($crate::Cursor<'a>, Self), $crate::Failure> {
                 match $submac!(input, $($args)*) {
                     Err(e) => Err(e),
                     Ok((i, inner)) => Ok((i, $name(inner))),
@@ -576,7 +576,7 @@ macro_rules! __ast_struct {
         }
 
         impl<'a> $crate::Parse<'a> for $name {
-            fn parse_at(input: $crate::Cursor<'a>) -> $crate::Result<($crate::Cursor<'a>, Self)> {
+            fn parse_at(input: $crate::Cursor<'a>) -> $crate::Result<($crate::Cursor<'a>, Self), $crate::Failure> {
                 rule!([$($rule)?], input, __ast_struct! {
                     @build_parser
                     { input, }
@@ -605,7 +605,7 @@ macro_rules! __ast_struct {
         }
 
         impl<'a> $crate::Parse<'a> for $name<'a> {
-            fn parse_at(input: $crate::Cursor<'a>) -> $crate::Result<($crate::Cursor<'a>, Self)> {
+            fn parse_at(input: $crate::Cursor<'a>) -> $crate::Result<($crate::Cursor<'a>, Self), $crate::Failure> {
                 rule!([$($rule)?], input, __ast_struct! {
                     @build_parser
                     { input, }
@@ -634,7 +634,7 @@ macro_rules! __ast_struct {
         }
 
         impl<'a, $($generics),+> $crate::Parse<'a> for $name<$($generics),+> where $($bounds)+ {
-            fn parse_at(input: $crate::Cursor<'a>) -> $crate::Result<($crate::Cursor<'a>, Self)> {
+            fn parse_at(input: $crate::Cursor<'a>) -> $crate::Result<($crate::Cursor<'a>, Self), $crate::Failure> {
                 rule!([$($rule)?], input, __ast_struct! {
                     @build_parser
                     { input, }
@@ -741,7 +741,7 @@ macro_rules! __ast_enum {
         { }
     ) => (
         impl<'a> $crate::Parse<'a> for $name<$($maybe_a)*> {
-            fn parse_at(input: $crate::Cursor<'a>) -> $crate::Result<($crate::Cursor<'a>, Self)> {
+            fn parse_at(input: $crate::Cursor<'a>) -> $crate::Result<($crate::Cursor<'a>, Self), $crate::Failure> {
                 rule!([$($rule)?], input, alt!(input,
                     $(weedle!($member) => {From::from})|*
                 ))

@@ -15,17 +15,25 @@
 //! ```
 //!
 //! Input that isn't WebIDL is an [`Error`]: where the parser could get no
-//! further, and what it expected there.
+//! further, and what it expected there, displayed as a code frame.
 //!
 //! ```
-//! let source = "
-//!     interface Window {
-//!         readonly attribute Storage sessionStorage
-//!     };
-//! ";
+//! let source = "\
+//! interface Window {
+//!     readonly attribute Storage sessionStorage
+//! };";
 //! let error = weedle::parse(source).unwrap_err();
-//! let (line, column) = error.line_column(source);
-//! assert_eq!(format!("{}:{}: {}", line, column, error), "4:5: expected `;` at byte 78");
+//! assert_eq!(
+//!     error.to_string(),
+//!     "\
+//! expected `;`
+//!  --> 3:1
+//!   |
+//! 1 | interface Window {
+//! 2 |     readonly attribute Storage sessionStorage
+//! 3 | };
+//!   | ^"
+//! );
 //! ```
 //!
 //! Note:
@@ -62,7 +70,7 @@ pub mod mixin;
 pub mod namespace;
 pub mod types;
 
-pub use self::error::{Cursor, Error, Expected};
+pub use self::error::{Cursor, Error, Expected, Failure};
 
 /// The result of a parser of this crate, which fails with an [`Error`]
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -84,7 +92,8 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// println!("{:?}", parsed);
 /// ```
 pub fn parse(raw: &str) -> Result<Definitions<'_>> {
-    let (rest, definitions) = Definitions::parse_at(Cursor::new(raw))?;
+    let (rest, definitions) =
+        Definitions::parse_at(Cursor::new(raw)).map_err(|failure| Error::new(failure, raw))?;
     // Input of whitespace and comments alone has no definition to skip them.
     let rest = rest.skip_whitespace();
     if rest.rest().is_empty() {
@@ -92,7 +101,7 @@ pub fn parse(raw: &str) -> Result<Definitions<'_>> {
     } else {
         // What stopped the definitions is the furthest failure, at the input
         // left or past it.
-        Err(rest.error(&Expected::EndOfInput))
+        Err(Error::new(rest.fail(&Expected::EndOfInput), raw))
     }
 }
 
@@ -116,10 +125,12 @@ pub trait Parse<'a>: Sized {
     /// after it with the node. The whitespace and the comments around the
     /// tokens of the node are skipped.
     ///
-    /// The offset of an error is into `input`.
+    /// The offset and the frame of an error are of `input`.
     fn parse(input: &'a str) -> Result<(&'a str, Self)> {
-        let (rest, node) = Self::parse_at(Cursor::new(input))?;
-        Ok((rest.rest(), node))
+        match Self::parse_at(Cursor::new(input)) {
+            Ok((rest, node)) => Ok((rest.rest(), node)),
+            Err(failure) => Err(Error::new(failure, input)),
+        }
     }
 
     /// Parses a node at `cursor`, and returns the cursor after it with the
@@ -127,10 +138,10 @@ pub trait Parse<'a>: Sized {
     ///
     /// This is what an implementation provides, out of the `parse_at` of its
     /// parts: each is given the cursor the one before it returned, so that a
-    /// failure a part recovered from reaches the error of a later one. An
-    /// error is that of a part, or the [`Cursor::error`] of what the
-    /// implementation itself expects.
-    fn parse_at(cursor: Cursor<'a>) -> Result<(Cursor<'a>, Self)>;
+    /// failure a part recovered from reaches that of a later one. A failure
+    /// is that of a part, or the [`Cursor::fail`] of what the implementation
+    /// itself expects.
+    fn parse_at(cursor: Cursor<'a>) -> Result<(Cursor<'a>, Self), Failure>;
 }
 
 /// Parses WebIDL definitions. It is the root struct for a complete WebIDL definition.

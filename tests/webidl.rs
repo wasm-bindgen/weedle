@@ -136,7 +136,7 @@ fn should_return_err_on_unparseable_definition() {
     // `not valid` reads as the type and the name of an operation.
     assert!(content[err.offset()..].starts_with("; };"));
     assert_eq!(err.expected(), Expected::Token("("));
-    assert_eq!(err.line_column(content), (3, 32));
+    assert_eq!((err.line(), err.column()), (3, 32));
 }
 
 #[test]

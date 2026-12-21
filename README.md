@@ -50,23 +50,33 @@ fn main() {
 
 ### Errors
 
-Input that isn't WebIDL is an `Error`: the byte offset the parser could get no
-further than, and what it expected there. The offset is that of the furthest
-failure, so the error of a bad member points into the member and not at the
-definition around it.
+Input that isn't WebIDL is an `Error`: where the parser could get no further,
+and what it expected there. It is the furthest failure of the parse, so the
+error of a bad member points into the member and not at the definition around
+it, and it displays as a code frame.
 
 ```rust
 fn main() {
-    let source = "
-        interface Window {
-            readonly attribute Storage sessionStorage
-        };
-    ";
+    let source = "\
+interface Window {
+    readonly attribute Storage sessionStorage
+};";
 
     if let Err(error) = weedle::parse(source) {
-        let (line, column) = error.line_column(source);
-        // 4:9: expected `;` at byte 90
-        eprintln!("{}:{}: {}", line, column, error);
+        eprintln!("{}", error);
     }
 }
 ```
+
+```text
+expected `;`
+ --> 3:1
+  |
+1 | interface Window {
+2 |     readonly attribute Storage sessionStorage
+3 | };
+  | ^
+```
+
+`error.line()`, `error.column()`, `error.offset()` and `error.expected()` are
+the parts of it.
