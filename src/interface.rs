@@ -75,20 +75,20 @@ ast_types! {
                 semi_colon: term!(;),
             }),
         }),
-        /// Parses an async iterable declaration `[attributes]? async (iterable<attributedtype> | iterable<attributedtype, attributedtype>) (( args ))? ;`
+        /// Parses an async iterable declaration `[attributes]? async_iterable (<attributedtype> | <attributedtype, attributedtype>) (( args ))? ;`
         AsyncIterable(enum AsyncIterableInterfaceMember<'a> {
-            /// Parses an async iterable declaration `[attributes]? async iterable<attributedtype> (( args ))? ;`
+            /// Parses an async iterable declaration `[attributes]? async_iterable<attributedtype> (( args ))? ;`
             Single(struct SingleTypedAsyncIterable<'a> {
                 attributes: Option<ExtendedAttributeList<'a>>,
-                async_iterable: (term!(async), term!(iterable)),
+                async_iterable: AsyncIterableKeyword,
                 generics: Generics<AttributedType<'a>>,
                 args: Option<Parenthesized<ArgumentList<'a>>>,
                 semi_colon: term!(;),
             }),
-            /// Parses an async iterable declaration `[attributes]? async iterable<attributedtype, attributedtype> (( args ))? ;`
+            /// Parses an async iterable declaration `[attributes]? async_iterable<attributedtype, attributedtype> (( args ))? ;`
             Double(struct DoubleTypedAsyncIterable<'a> {
                 attributes: Option<ExtendedAttributeList<'a>>,
-                async_iterable: (term!(async), term!(iterable)),
+                async_iterable: AsyncIterableKeyword,
                 generics: Generics<(AttributedType<'a>, term!(,), AttributedType<'a>)>,
                 args: Option<Parenthesized<ArgumentList<'a>>>,
                 semi_colon: term!(;),
@@ -116,6 +116,13 @@ ast_types! {
             stringifier: term!(stringifier),
             semi_colon: term!(;),
         }),
+    }
+
+    /// Parses `async_iterable`, or its former spelling `async iterable`
+    #[derive(Copy)]
+    enum AsyncIterableKeyword {
+        AsyncIterable(term!(async_iterable)),
+        Legacy((term!(async), term!(iterable))),
     }
 
     /// Parses one of the special keyword `getter|setter|deleter`
@@ -223,6 +230,27 @@ mod test {
         SingleTypedAsyncIterable;
         attributes.is_none();
         args.is_some();
+    });
+
+    test!(should_parse_double_typed_async_iterable_keyword { "async_iterable<long, long>;" =>
+        "";
+        DoubleTypedAsyncIterable;
+        attributes.is_none();
+        async_iterable == AsyncIterableKeyword::AsyncIterable(term!(async_iterable));
+        args.is_none();
+    });
+
+    test!(should_parse_single_typed_async_iterable_keyword_with_args { "async_iterable<long>(long a);" =>
+        "";
+        SingleTypedAsyncIterable;
+        attributes.is_none();
+        async_iterable == AsyncIterableKeyword::AsyncIterable(term!(async_iterable));
+        args.is_some();
+    });
+
+    test!(should_parse_legacy_async_iterable_keyword { "async iterable" =>
+        "";
+        AsyncIterableKeyword => AsyncIterableKeyword::Legacy((term!(async), term!(iterable)))
     });
 
     test!(should_parse_constructor_interface_member { "constructor(long a);" =>
