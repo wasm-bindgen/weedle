@@ -21,10 +21,10 @@ macro_rules! ident_tag (
             match tag!($i, $tok) {
                 Err(e) => Err(e),
                 Ok((i, o)) => {
-                    use nom::{character::is_alphanumeric, Err as NomErr, error::ErrorKind};
+                    use nom::{Err as NomErr, error::ErrorKind};
                     let mut res = Ok((i, o));
                     if let Some(&c) = i.as_bytes().first() {
-                        if is_alphanumeric(c) || c == b'_' || c == b'-' {
+                        if c.is_ascii_alphanumeric() || c == b'_' || c == b'-' {
                             res = Err(NomErr::Error(($i, ErrorKind::Tag)));
                         }
                     }

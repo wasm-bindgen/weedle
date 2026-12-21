@@ -40,6 +40,191 @@ macro_rules! char {
     };
 }
 
+// The macro combinators nom had until nom 7, with the semantics of nom 5's:
+// each expands to a `match` on the results of its sub-parsers.
+
+macro_rules! do_parse {
+    ($i:expr, ( $o:expr )) => {
+        Ok(($i, $o))
+    };
+    ($i:expr, $field:ident : $submac:ident!( $($args:tt)* ) >> $($rest:tt)*) => {
+        match $submac!($i, $($args)*) {
+            Err(e) => Err(e),
+            Ok((i, $field)) => do_parse!(i, $($rest)*),
+        }
+    };
+    ($i:expr, $submac:ident!( $($args:tt)* ) >> $($rest:tt)*) => {
+        match $submac!($i, $($args)*) {
+            Err(e) => Err(e),
+            Ok((i, _)) => do_parse!(i, $($rest)*),
+        }
+    };
+    ($i:expr, $f:ident >> $($rest:tt)*) => {
+        match $f($i) {
+            Err(e) => Err(e),
+            Ok((i, _)) => do_parse!(i, $($rest)*),
+        }
+    };
+}
+
+macro_rules! alt {
+    ($i:expr, $submac:ident!( $($args:tt)* ) => { $gen:expr } $(| $($rest:tt)+)?) => {
+        match $submac!($i, $($args)*) {
+            Ok((i, o)) => Ok((i, $gen(o))),
+            Err(nom::Err::Error(_)) => alt!($i $(, $($rest)+)?),
+            Err(e) => Err(e),
+        }
+    };
+    ($i:expr, $submac:ident!( $($args:tt)* ) $(| $($rest:tt)+)?) => {
+        match $submac!($i, $($args)*) {
+            Ok(o) => Ok(o),
+            Err(nom::Err::Error(_)) => alt!($i $(, $($rest)+)?),
+            Err(e) => Err(e),
+        }
+    };
+    // No alternative matched: the error is `Alt` at the input of the `alt!`,
+    // not the error of the last alternative that nom's `alt` returns.
+    ($i:expr) => {
+        Err(nom::Err::Error(($i, nom::error::ErrorKind::Alt)))
+    };
+}
+
+macro_rules! opt {
+    ($i:expr, $submac:ident!( $($args:tt)* )) => {
+        match $submac!($i, $($args)*) {
+            Ok((i, o)) => Ok((i, Some(o))),
+            Err(nom::Err::Error(_)) => Ok(($i, None)),
+            Err(e) => Err(e),
+        }
+    };
+}
+
+macro_rules! cond {
+    ($i:expr, $cond:expr, $submac:ident!( $($args:tt)* )) => {
+        if $cond {
+            match $submac!($i, $($args)*) {
+                Ok((i, o)) => Ok((i, Some(o))),
+                Err(e) => Err(e),
+            }
+        } else {
+            Ok(($i, None))
+        }
+    };
+}
+
+macro_rules! map {
+    ($i:expr, $submac:ident!( $($args:tt)* ), $g:expr) => {
+        match $submac!($i, $($args)*) {
+            // `Result::map` gives a closure `$g` the type of its argument.
+            Ok((i, o)) => Ok(o).map($g).map(|o| (i, o)),
+            Err(e) => Err(e),
+        }
+    };
+}
+
+macro_rules! recognize {
+    ($i:expr, $submac:ident!( $($args:tt)* )) => {
+        match $submac!($i, $($args)*) {
+            Ok((i, _)) => Ok((i, &$i[..nom::Offset::offset(&$i, &i)])),
+            Err(e) => Err(e),
+        }
+    };
+}
+
+macro_rules! terminated {
+    ($i:expr, $submac:ident!( $($args:tt)* ), $submac2:ident!( $($args2:tt)* )) => {
+        do_parse!($i, o: $submac!($($args)*) >> $submac2!($($args2)*) >> (o))
+    };
+}
+
+macro_rules! many0 {
+    ($i:expr, $submac:ident!( $($args:tt)* )) => {{
+        let mut i = $i;
+        let mut acc = Vec::with_capacity(4);
+        loop {
+            match $submac!(i, $($args)*) {
+                Err(nom::Err::Error(_)) => break Ok((i, acc)),
+                Err(e) => break Err(e),
+                Ok((i1, o)) => {
+                    // A parser that consumes nothing would loop forever.
+                    if i1 == i {
+                        break Err(nom::Err::Error((i, nom::error::ErrorKind::Many0)));
+                    }
+                    i = i1;
+                    acc.push(o);
+                }
+            }
+        }
+    }};
+}
+
+macro_rules! separated_list {
+    ($i:expr, $sep:ident!( $($sep_args:tt)* ), $submac:ident!( $($args:tt)* )) => {
+        match $submac!($i, $($args)*) {
+            Err(nom::Err::Error(_)) => Ok(($i, Vec::new())),
+            Err(e) => Err(e),
+            Ok((i, o)) => {
+                separated_list!(@rest $i, i, o, $sep!($($sep_args)*), $submac!($($args)*))
+            }
+        }
+    };
+    // The rest of a list whose first element `$o` left `$i` of `$start`. A
+    // first element or a separator that consumes nothing is an error, where
+    // nom's `separated_list0` and `separated_list1` accept both.
+    (@rest
+        $start:expr, $i:expr, $o:expr,
+        $sep:ident!( $($sep_args:tt)* ), $submac:ident!( $($args:tt)* )
+    ) => {{
+        let mut i = $i;
+        let mut res = Vec::new();
+        if i == $start {
+            Err(nom::Err::Error((i, nom::error::ErrorKind::SeparatedList)))
+        } else {
+            res.push($o);
+            loop {
+                match $sep!(i, $($sep_args)*) {
+                    Err(nom::Err::Error(_)) => break Ok((i, res)),
+                    Err(e) => break Err(e),
+                    Ok((i1, _)) => {
+                        if i1 == i {
+                            break Err(nom::Err::Error((
+                                i1,
+                                nom::error::ErrorKind::SeparatedList,
+                            )));
+                        }
+                        match $submac!(i1, $($args)*) {
+                            // The separator of an element that fails is left unparsed.
+                            Err(nom::Err::Error(_)) => break Ok((i, res)),
+                            Err(e) => break Err(e),
+                            Ok((i2, o)) => {
+                                if i2 == i {
+                                    break Err(nom::Err::Error((
+                                        i2,
+                                        nom::error::ErrorKind::SeparatedList,
+                                    )));
+                                }
+                                res.push(o);
+                                i = i2;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }};
+}
+
+macro_rules! separated_nonempty_list {
+    ($i:expr, $sep:ident!( $($sep_args:tt)* ), $submac:ident!( $($args:tt)* )) => {
+        match $submac!($i, $($args)*) {
+            Err(e) => Err(e),
+            Ok((i, o)) => {
+                separated_list!(@rest $i, i, o, $sep!($($sep_args)*), $submac!($($args)*))
+            }
+        }
+    };
+}
+
 macro_rules! parser {
     ($submac:ident!( $($args:tt)* )) => {
         fn parse(input: &'a str) -> $crate::IResult<&'a str, Self> {
@@ -193,8 +378,6 @@ macro_rules! __ast_tuple_struct {
 
         impl<'a> $crate::Parse<'a> for $name<$($maybe_a)*> {
             fn parse(input: &'a str) -> $crate::IResult<&'a str, Self> {
-                use $crate::nom::lib::std::result::Result::*;
-
                 match $submac!(input, $($args)*) {
                     Err(e) => Err(e),
                     Ok((i, inner)) => Ok((i, $name(inner))),
@@ -269,15 +452,12 @@ macro_rules! __ast_struct {
         { $i:expr, $($field:ident)* }
         { }
     ) => ({
-        use $crate::nom::lib::std::result::Result::Ok;
         Ok(($i, Self { $($field,)* }))
     });
     (@build_parser
         { $i:expr, $($prev:tt)* }
         { $field:ident : $type:ty = $submac:ident!( $($args:tt)* ), $($rest:tt)* }
     ) => ({
-        use $crate::nom::lib::std::result::Result::*;
-
         match $submac!($i, $($args)*) {
             Err(e) => Err(e),
             Ok((i, $field)) => {

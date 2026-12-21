@@ -24,20 +24,6 @@
 // need a higher recusion limit for macros
 #![recursion_limit = "128"]
 
-#[macro_use(
-    alt,
-    cond,
-    do_parse,
-    map,
-    many0,
-    opt,
-    recognize,
-    separated_list,
-    separated_nonempty_list,
-    terminated
-)]
-extern crate nom;
-
 use self::argument::ArgumentList;
 use self::attribute::ExtendedAttributeList;
 use self::common::{Braced, Identifier, Parenthesized, PunctuatedNonEmpty};
@@ -47,7 +33,7 @@ use self::literal::StringLit;
 use self::mixin::MixinMembers;
 use self::namespace::NamespaceMembers;
 use self::types::{AttributedType, ReturnType};
-pub use nom::{error::ErrorKind, Err, IResult};
+pub use nom::{error::ErrorKind, Err};
 
 #[macro_use]
 mod macros;
@@ -64,6 +50,10 @@ pub mod literal;
 pub mod mixin;
 pub mod namespace;
 pub mod types;
+
+/// nom's `IResult`, with the error every parser of this crate returns: the
+/// input it failed at and the kind of the parser that failed.
+pub type IResult<I, O, E = (I, ErrorKind)> = nom::IResult<I, O, E>;
 
 /// A convenient parse function
 ///
