@@ -135,3 +135,11 @@ fn should_return_err_on_unparseable_definition() {
         _ => unreachable!(),
     }
 }
+
+#[test]
+fn should_parse_whitespace_and_comments_alone() {
+    assert!(weedle::parse("  \n").unwrap().is_empty());
+    assert!(weedle::parse("// a comment\n/* another */\n")
+        .unwrap()
+        .is_empty());
+}

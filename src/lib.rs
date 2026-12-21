@@ -85,6 +85,8 @@ pub mod types;
 /// ```
 pub fn parse(raw: &str) -> Result<Definitions<'_>, Err<(&str, ErrorKind)>> {
     let (remaining, parsed) = Definitions::parse(raw)?;
+    // Input of whitespace and comments alone has no definition to skip them.
+    let (remaining, _) = whitespace::sp(remaining)?;
     if !remaining.is_empty() {
         return Err(Err::Error((remaining, ErrorKind::Eof)));
     }
