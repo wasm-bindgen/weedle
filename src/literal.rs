@@ -5,28 +5,28 @@ ast_types! {
         /// Parses `-?[1-9][0-9]*`
         #[derive(Copy)]
         Dec(struct DecLit<'a>(
-            &'a str = ws!(recognize!(do_parse!(
+            &'a str = lex!(crate::Expected::Integer, recognize!(do_parse!(
                 opt!(char!('-')) >>
                 one_of!("123456789") >>
                 take_while!(|c: char| c.is_ascii_digit()) >>
                 (())
             ))),
         )),
-        /// Parses `-?0[Xx][0-9A-Fa-f]+)`
+        /// Parses `-?0[Xx][0-9A-Fa-f]+`
         #[derive(Copy)]
         Hex(struct HexLit<'a>(
-            &'a str = ws!(recognize!(do_parse!(
+            &'a str = lex!(crate::Expected::Integer, recognize!(do_parse!(
                 opt!(char!('-')) >>
                 char!('0') >>
                 alt!(char!('x') | char!('X')) >>
-                take_while!(|c: char| c.is_ascii_hexdigit()) >>
+                take_while1!(|c: char| c.is_ascii_hexdigit()) >>
                 (())
             ))),
         )),
         /// Parses `-?0[0-7]*`
         #[derive(Copy)]
         Oct(struct OctLit<'a>(
-            &'a str = ws!(recognize!(do_parse!(
+            &'a str = lex!(crate::Expected::Integer, recognize!(do_parse!(
                 opt!(char!('-')) >>
                 char!('0') >>
                 take_while!(|c| '0' <= c && c <= '7') >>
@@ -40,7 +40,7 @@ ast_types! {
     /// Follow `/"[^"]*"/`
     #[derive(Copy)]
     struct StringLit<'a>(
-        &'a str = ws!(do_parse!(
+        &'a str = lex!(crate::Expected::String, do_parse!(
             char!('"') >>
             s: take_while!(|c| c != '"') >>
             char!('"') >>
@@ -48,7 +48,8 @@ ast_types! {
         )),
     )
 
-    /// Represents a default literal value. Ex: `34|34.23|"value"|[ ]|true|false|null`
+    /// Represents a default literal value. Ex: `34|34.23|"value"|[ ]|{ }|true|false|null|undefined`
+    #[rule("a default value")]
     #[derive(Copy)]
     enum DefaultValue<'a> {
         Boolean(BooleanLit),
@@ -68,9 +69,11 @@ ast_types! {
         Integer(IntegerLit<'a>),
         Null(term!(null)),
         String(StringLit<'a>),
+        Undefined(term!(undefined)),
     }
 
     /// Represents `true`, `false`, `34.23`, `null`, `56`, ...
+    #[rule("a constant value")]
     #[derive(Copy)]
     enum ConstValue<'a> {
         Boolean(BooleanLit),
@@ -94,7 +97,7 @@ ast_types! {
         /// Parses `/-?(([0-9]+\.[0-9]*|[0-9]*\.[0-9]+)([Ee][+-]?[0-9]+)?|[0-9]+[Ee][+-]?[0-9]+)/`
         #[derive(Copy)]
         Value(struct FloatValueLit<'a>(
-            &'a str = ws!(recognize!(do_parse!(
+            &'a str = lex!(crate::Expected::Float, recognize!(do_parse!(
                 opt!(char!('-')) >>
                 alt!(
                     do_parse!(
@@ -176,6 +179,11 @@ mod test {
     test!(should_parse_hex_large_number { "0xA" =>
         "";
         IntegerLit => IntegerLit::Hex(HexLit("0xA"))
+    });
+
+    test!(should_parse_hex_prefix_without_digits_as_zero { "0x" =>
+        "x";
+        IntegerLit => IntegerLit::Oct(OctLit("0"))
     });
 
     test!(should_parse_zero { "0" =>
@@ -262,6 +270,16 @@ mod test {
     test!(should_parse_null { "null" =>
         "";
         Null => Null
+    });
+
+    test!(should_parse_undefined_default_value { "undefined" =>
+        "";
+        DefaultValue => DefaultValue::Undefined(term!(undefined))
+    });
+
+    test!(should_parse_empty_dictionary { "{ }" =>
+        "";
+        DefaultValue => DefaultValue::EmptyDictionary(Default::default())
     });
 
     test!(should_parse_empty_array { "[]" =>

@@ -11,8 +11,12 @@ pub type IdentifierList<'a> = Punctuated<Identifier<'a>, term!(,)>;
 /// Matches comma separated integer list
 pub type IntegerList<'a> = Punctuated<IntegerLit<'a>, term!(,)>;
 
+/// Matches comma separated string list
+pub type StringList<'a> = Punctuated<StringLit<'a>, term!(,)>;
+
 ast_types! {
     /// Parses on of the forms of attribute
+    #[rule("an extended attribute")]
     enum ExtendedAttribute<'a> {
         /// Parses an argument list. Ex: `Constructor((double x, double y))`
         ///
@@ -46,6 +50,14 @@ ast_types! {
             identifier: Identifier<'a>,
             assign: term!(=),
             list: Parenthesized<IntegerList<'a>>,
+        }),
+        /// Parses a string list. Ex: `ReflectOnly=(("anonymous", "use-credentials"))`
+        ///
+        /// (( )) means ( ) chars
+        StringList(struct ExtendedAttributeStringList<'a> {
+            identifier: Identifier<'a>,
+            assign: term!(=),
+            list: Parenthesized<StringList<'a>>,
         }),
         /// Parses an attribute with an identifier. Ex: `PutForwards=name`
         #[derive(Copy)]
@@ -146,6 +158,39 @@ mod test {
         ExtendedAttributeIntegerList;
         identifier.0 == "ReflectRange";
         list.body.list == vec![IntegerLit::Dec(DecLit("2")), IntegerLit::Dec(DecLit("600"))];
+    });
+
+    test!(should_parse_string_list { r#"ReflectOnly=("anonymous", "use-credentials")"# =>
+        "";
+        ExtendedAttribute => ExtendedAttribute::StringList(ExtendedAttributeStringList {
+            identifier: Identifier("ReflectOnly"),
+            assign: term!(=),
+            list: Parenthesized {
+                open_paren: term!(OpenParen),
+                body: Punctuated {
+                    list: vec![StringLit("anonymous"), StringLit("use-credentials")],
+                    separator: term!(,),
+                },
+                close_paren: term!(CloseParen),
+            },
+        })
+    });
+
+    // An empty list is one of identifiers, as it was before a list of strings parsed.
+    test!(should_parse_empty_list_as_ident_list { "Exposed=()" =>
+        "";
+        ExtendedAttribute => ExtendedAttribute::IdentList(ExtendedAttributeIdentList {
+            identifier: Identifier("Exposed"),
+            assign: term!(=),
+            list: Parenthesized {
+                open_paren: term!(OpenParen),
+                body: Punctuated {
+                    list: vec![],
+                    separator: term!(,),
+                },
+                close_paren: term!(CloseParen),
+            },
+        })
     });
 
     test!(should_parse_attribute_list_of_numbers { "[ReflectDefault=1.0, ReflectDefault=1, ReflectRange=(0, 65534)]" =>

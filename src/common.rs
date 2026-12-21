@@ -75,14 +75,15 @@ ast_types! {
 
     /// Represents an identifier
     ///
-    /// Follows `/_?[A-Za-z][0-9A-Z_a-z-]*/`
+    /// Follows `/[_-]?[A-Za-z][0-9A-Z_a-z-]*/`
     #[derive(Copy)]
     struct Identifier<'a>(
-        // See https://heycam.github.io/webidl/#idl-names for why the leading
-        // underscore is trimmed
-        &'a str = ws!(do_parse!(
-            opt!(char!('_')) >>
+        // See https://webidl.spec.whatwg.org/#idl-names for why the leading
+        // underscore is trimmed, which a leading hyphen isn't
+        &'a str = lex!(crate::Expected::Identifier, do_parse!(
+            underscore: opt!(char!('_')) >>
             id: recognize!(do_parse!(
+                cond!(underscore.is_none(), opt!(char!('-'))) >>
                 take_while1!(|c: char| c.is_ascii_alphabetic()) >>
                 take_while!(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-') >>
                 (())
@@ -187,6 +188,16 @@ mod test {
         Identifier;
         0 == "hello_";
     });
+
+    test!(should_parse_hyphenated_identifier { "-webkit-box" =>
+        "";
+        Identifier;
+        0 == "-webkit-box";
+    });
+
+    test!(err should_not_parse_underscore_and_hyphen_as_identifier { "_-hello" => Identifier });
+
+    test!(err should_not_parse_hyphen_as_identifier { "- hello" => Identifier });
 
     test!(should_parse_identifier_surrounding_with_spaces { "  hello  " =>
         "";

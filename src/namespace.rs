@@ -2,13 +2,14 @@ use crate::argument::ArgumentList;
 use crate::attribute::ExtendedAttributeList;
 use crate::common::{Identifier, Parenthesized};
 use crate::literal::ConstValue;
-use crate::types::{AttributedType, ConstType, ReturnType};
+use crate::types::{AttributedType, ConstType, Type};
 
 /// Parses namespace members declaration
 pub type NamespaceMembers<'a> = Vec<NamespaceMember<'a>>;
 
 ast_types! {
     /// Parses namespace member declaration
+    #[rule("a namespace member")]
     enum NamespaceMember<'a> {
         /// Parses a const interface member `[attributes]? const type identifier = value;`
         Const(struct ConstNamespaceMember<'a> {
@@ -20,12 +21,12 @@ ast_types! {
             const_value: ConstValue<'a>,
             semi_colon: term!(;),
         }),
-        /// Parses `[attributes]? returntype identifier? (( args ));`
+        /// Parses `[attributes]? type identifier? (( args ));`
         ///
         /// (( )) means ( ) chars
         Operation(struct OperationNamespaceMember<'a> {
             attributes: Option<ExtendedAttributeList<'a>>,
-            return_type: ReturnType<'a>,
+            return_type: Type<'a>,
             identifier: Option<Identifier<'a>>,
             args: Parenthesized<ArgumentList<'a>>,
             semi_colon: term!(;),

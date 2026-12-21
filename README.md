@@ -47,3 +47,26 @@ fn main() {
     println!("{:?}", parsed);
 }
 ```
+
+### Errors
+
+Input that isn't WebIDL is an `Error`: the byte offset the parser could get no
+further than, and what it expected there. The offset is that of the furthest
+failure, so the error of a bad member points into the member and not at the
+definition around it.
+
+```rust
+fn main() {
+    let source = "
+        interface Window {
+            readonly attribute Storage sessionStorage
+        };
+    ";
+
+    if let Err(error) = weedle::parse(source) {
+        let (line, column) = error.line_column(source);
+        // 4:9: expected `;` at byte 90
+        eprintln!("{}:{}: {}", line, column, error);
+    }
+}
+```

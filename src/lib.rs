@@ -1,13 +1,11 @@
 //! Weedle - A WebIDL Parser
 //!
 //! Parses valid WebIDL definitions & produces a data structure starting from
-//! [`Definitions`](struct.Definitions.html).
+//! [`Definitions`].
 //!
 //! ### Example
 //!
 //! ```
-//! extern crate weedle;
-//!
 //! let parsed = weedle::parse("
 //!     interface Window {
 //!         readonly attribute Storage sessionStorage;
@@ -16,8 +14,22 @@
 //! println!("{:?}", parsed);
 //! ```
 //!
+//! Input that isn't WebIDL is an [`Error`]: where the parser could get no
+//! further, and what it expected there.
+//!
+//! ```
+//! let source = "
+//!     interface Window {
+//!         readonly attribute Storage sessionStorage
+//!     };
+//! ";
+//! let error = weedle::parse(source).unwrap_err();
+//! let (line, column) = error.line_column(source);
+//! assert_eq!(format!("{}:{}: {}", line, column, error), "4:5: expected `;` at byte 78");
+//! ```
+//!
 //! Note:
-//! This parser follows the grammar given at [WebIDL](https://heycam.github.io/webidl).
+//! This parser follows the grammar given at [WebIDL](https://webidl.spec.whatwg.org).
 //!
 //! If any flaws found when parsing string with a valid grammar, create an issue.
 
@@ -32,12 +44,11 @@ use self::interface::{Inheritance, InterfaceMembers};
 use self::literal::StringLit;
 use self::mixin::MixinMembers;
 use self::namespace::NamespaceMembers;
-use self::types::{AttributedType, ReturnType};
-pub use nom::{error::ErrorKind, Err};
+use self::types::{AttributedType, Type};
 
 #[macro_use]
 mod macros;
-#[macro_use]
+mod error;
 mod whitespace;
 #[macro_use]
 pub mod term;
@@ -51,20 +62,19 @@ pub mod mixin;
 pub mod namespace;
 pub mod types;
 
-/// nom's `IResult`, with the error every parser of this crate returns: the
-/// input it failed at and the kind of the parser that failed.
-pub type IResult<I, O, E = (I, ErrorKind)> = nom::IResult<I, O, E>;
+pub use self::error::{Cursor, Error, Expected};
+
+/// The result of a parser of this crate, which fails with an [`Error`]
+pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// A convenient parse function
 ///
-/// Returns an error if the input is not consumed entirely. The error holds
-/// the input left unparsed.
+/// Returns an error if the input is not consumed entirely: the furthest
+/// failure of the parse. Whitespace and comments may follow the definitions.
 ///
 /// ### Example
 ///
 /// ```
-/// extern crate weedle;
-///
 /// let parsed = weedle::parse("
 ///     interface Window {
 ///         readonly attribute Storage sessionStorage;
@@ -73,18 +83,54 @@ pub type IResult<I, O, E = (I, ErrorKind)> = nom::IResult<I, O, E>;
 ///
 /// println!("{:?}", parsed);
 /// ```
-pub fn parse(raw: &str) -> Result<Definitions<'_>, Err<(&str, ErrorKind)>> {
-    let (remaining, parsed) = Definitions::parse(raw)?;
+pub fn parse(raw: &str) -> Result<Definitions<'_>> {
+    let (rest, definitions) = Definitions::parse_at(Cursor::new(raw))?;
     // Input of whitespace and comments alone has no definition to skip them.
-    let (remaining, _) = whitespace::sp(remaining)?;
-    if !remaining.is_empty() {
-        return Err(Err::Error((remaining, ErrorKind::Eof)));
+    let rest = rest.skip_whitespace();
+    if rest.rest().is_empty() {
+        Ok(definitions)
+    } else {
+        // What stopped the definitions is the furthest failure, at the input
+        // left or past it.
+        Err(rest.error(&Expected::EndOfInput))
     }
-    Ok(parsed)
 }
 
+/// A node of the syntax tree, parsed from WebIDL source text
+///
+/// ### Example
+///
+/// ```
+/// use weedle::argument::Argument;
+/// use weedle::{Expected, Parse};
+///
+/// let (rest, parsed) = Argument::parse("optional long count = 5, long step").unwrap();
+/// assert_eq!(rest, ", long step");
+/// println!("{:?}", parsed);
+///
+/// let error = Argument::parse("optional long = 5").unwrap_err();
+/// assert_eq!((error.offset(), error.expected()), (14, Expected::Identifier));
+/// ```
 pub trait Parse<'a>: Sized {
-    fn parse(input: &'a str) -> IResult<&'a str, Self>;
+    /// Parses a node at the start of `input`, and returns the input left
+    /// after it with the node. The whitespace and the comments around the
+    /// tokens of the node are skipped.
+    ///
+    /// The offset of an error is into `input`.
+    fn parse(input: &'a str) -> Result<(&'a str, Self)> {
+        let (rest, node) = Self::parse_at(Cursor::new(input))?;
+        Ok((rest.rest(), node))
+    }
+
+    /// Parses a node at `cursor`, and returns the cursor after it with the
+    /// node.
+    ///
+    /// This is what an implementation provides, out of the `parse_at` of its
+    /// parts: each is given the cursor the one before it returned, so that a
+    /// failure a part recovered from reaches the error of a later one. An
+    /// error is that of a part, or the [`Cursor::error`] of what the
+    /// implementation itself expects.
+    fn parse_at(cursor: Cursor<'a>) -> Result<(Cursor<'a>, Self)>;
 }
 
 /// Parses WebIDL definitions. It is the root struct for a complete WebIDL definition.
@@ -107,6 +153,7 @@ pub type Definitions<'a> = Vec<Definition<'a>>;
 
 ast_types! {
     /// Parses a definition
+    #[rule("a definition")]
     enum Definition<'a> {
         /// Parses `[attributes]? callback identifier = type ( (arg1, arg2, ..., argN)? );`
         Callback(struct CallbackDefinition<'a> {
@@ -114,7 +161,7 @@ ast_types! {
             callback: term!(callback),
             identifier: Identifier<'a>,
             assign: term!(=),
-            return_type: ReturnType<'a>,
+            return_type: Type<'a>,
             arguments: Parenthesized<ArgumentList<'a>>,
             semi_colon: term!(;),
         }),
@@ -241,6 +288,25 @@ pub type EnumValueList<'a> = PunctuatedNonEmpty<StringLit<'a>, term!(,)>;
 #[cfg(test)]
 mod test {
     use super::*;
+
+    // Of the alternatives that fail at one offset, the first is reported.
+    #[test]
+    fn should_fail_with_the_furthest_alternative() {
+        let err = Definition::parse("foo bar").unwrap_err();
+        assert_eq!(
+            (err.offset(), err.expected()),
+            (4, Expected::Token("includes"))
+        );
+    }
+
+    #[test]
+    fn should_fail_with_the_rule_where_no_alternative_parses_anything() {
+        let err = Definition::parse(" 5 bar").unwrap_err();
+        assert_eq!(
+            (err.offset(), err.expected()),
+            (1, Expected::Rule("a definition"))
+        );
+    }
 
     test!(should_parse_includes_statement { "first includes second;" =>
         "";
@@ -428,6 +494,11 @@ mod test {
         // This is a comment
         callback AsyncOperationCallback = undefined (DOMString status);
     " =>
+        "";
+        CallbackDefinition;
+    });
+
+    test!(should_parse_with_line_comment_that_ends_the_input { "callback AsyncOperationCallback = undefined (DOMString status); // This is a comment" =>
         "";
         CallbackDefinition;
     });

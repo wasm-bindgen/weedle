@@ -2,7 +2,7 @@ use crate::argument::ArgumentList;
 use crate::attribute::ExtendedAttributeList;
 use crate::common::{Generics, Identifier, Parenthesized};
 use crate::literal::ConstValue;
-use crate::types::{AttributedType, ConstType, ReturnType};
+use crate::types::{AttributedType, ConstType, Type};
 
 /// Parses interface members
 pub type InterfaceMembers<'a> = Vec<InterfaceMember<'a>>;
@@ -16,6 +16,7 @@ ast_types! {
     }
 
     /// Parses one of the interface member variants
+    #[rule("an interface member")]
     enum InterfaceMember<'a> {
         /// Parses a const interface member `[attributes]? const type identifier = value;`
         Const(struct ConstMember<'a> {
@@ -46,14 +47,14 @@ ast_types! {
             args: Parenthesized<ArgumentList<'a>>,
             semi_colon: term!(;),
         }),
-        /// Parses `[attributes]? (stringifier|static)? special? returntype identifier? (( args ));`
+        /// Parses `[attributes]? (stringifier|static)? special? type identifier? (( args ));`
         ///
         /// (( )) means ( ) chars
         Operation(struct OperationInterfaceMember<'a> {
             attributes: Option<ExtendedAttributeList<'a>>,
             modifier: Option<StringifierOrStatic>,
             special: Option<Special>,
-            return_type: ReturnType<'a>,
+            return_type: Type<'a>,
             identifier: Option<Identifier<'a>>,
             args: Parenthesized<ArgumentList<'a>>,
             semi_colon: term!(;),
@@ -153,6 +154,7 @@ ast_types! {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::types::{MayBeNull, NonAnyType, SingleType};
     use crate::Parse;
 
     test!(should_parse_stringifier_member { "stringifier;" =>
@@ -266,6 +268,16 @@ mod test {
         modifier.is_none();
         special.is_none();
         identifier.is_some();
+    });
+
+    test!(should_parse_operation_that_returns_undefined { "undefined close();" =>
+        "";
+        OperationInterfaceMember;
+        return_type == Type::Single(SingleType::NonAny(NonAnyType::Undefined(MayBeNull {
+            type_: term!(undefined),
+            q_mark: None,
+        })));
+        identifier == Some(Identifier("close"));
     });
 
     test!(should_parse_const_member { "const long name = 5;" =>
