@@ -1,33 +1,77 @@
 // The parsers of the parts of a token, over the text at the cursor. Which of
 // them fails isn't reported: `lex!` reports the token.
 
+pub(crate) type Lexed<'a, O> = Result<(&'a str, O), ()>;
+
+#[inline]
+pub(crate) fn tag<'a>(input: &'a str, tag: &str) -> Lexed<'a, &'a str> {
+    match input.strip_prefix(tag) {
+        Some(rest) => Ok((rest, &input[..tag.len()])),
+        None => Err(()),
+    }
+}
+
+#[inline]
+pub(crate) fn take_while(input: &str, matches: impl Fn(char) -> bool) -> Lexed<'_, &str> {
+    let end = input
+        .char_indices()
+        .find(|&(_, c)| !matches(c))
+        .map_or(input.len(), |(end, _)| end);
+    Ok((&input[end..], &input[..end]))
+}
+
+#[inline]
+pub(crate) fn take_while1(input: &str, matches: impl Fn(char) -> bool) -> Lexed<'_, &str> {
+    match take_while(input, matches) {
+        Ok((_, "")) => Err(()),
+        taken => taken,
+    }
+}
+
+#[inline]
+pub(crate) fn one_of<'a>(input: &'a str, set: &str) -> Lexed<'a, char> {
+    let mut chars = input.chars();
+    match chars.next() {
+        Some(c) if set.chars().any(|of| of == c) => Ok((chars.as_str(), c)),
+        _ => Err(()),
+    }
+}
+
+#[inline]
+pub(crate) fn char(input: &str, c: char) -> Lexed<'_, char> {
+    match input.strip_prefix(c) {
+        Some(rest) => Ok((rest, c)),
+        None => Err(()),
+    }
+}
+
 macro_rules! tag {
     ($i:expr, $tag: expr) => {
-        nom::bytes::complete::tag::<_, _, ()>($tag)($i).map_err(drop)
+        $crate::macros::tag($i, $tag)
     };
 }
 
 macro_rules! take_while {
     ($i:expr, $f:expr) => {
-        nom::bytes::complete::take_while::<_, _, ()>($f)($i).map_err(drop)
+        $crate::macros::take_while($i, $f)
     };
 }
 
 macro_rules! take_while1 {
     ($i:expr, $f:expr) => {
-        nom::bytes::complete::take_while1::<_, _, ()>($f)($i).map_err(drop)
+        $crate::macros::take_while1($i, $f)
     };
 }
 
 macro_rules! one_of {
     ($i:expr, $inp: expr) => {
-        nom::character::complete::one_of::<_, _, ()>($inp)($i).map_err(drop)
+        $crate::macros::one_of($i, $inp)
     };
 }
 
 macro_rules! char {
     ($i:expr, $c: expr) => {
-        nom::character::complete::char::<_, ()>($c)($i).map_err(drop)
+        $crate::macros::char($i, $c)
     };
 }
 

@@ -10,8 +10,7 @@ They run over a `Cursor` (`src/error.rs`), which carries the furthest failure
 met so far, so that a parse fails with the `Failure` of where the input stopped
 being WebIDL and what was expected there. `weedle::parse` and `Parse::parse`
 make of it an `Error`, which keeps the lines of the source it displays as a
-code frame. nom is a private dependency that
-only matches the characters of a token, inside `lex!`; no nom type is public.
+code frame. The crate has no dependency.
 
 ## Build & Test
 

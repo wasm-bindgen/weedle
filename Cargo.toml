@@ -9,6 +9,3 @@ homepage = "https://github.com/rustwasm/weedle"
 repository = "https://github.com/rustwasm/weedle"
 readme = "./README.md"
 edition = "2018"
-
-[dependencies]
-nom = { version = "8.0.0", default-features = false, features = ["std"] }
