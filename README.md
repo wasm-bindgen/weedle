@@ -31,7 +31,7 @@ Parses valid WebIDL definitions & produces a data structure starting from
 
 ```toml
 [dependencies]
-weedle = "0.9.0"
+weedle = "0.14.0"
 ```
 
 ### `src/main.rs`
