@@ -2,22 +2,23 @@ use crate::argument::ArgumentList;
 use crate::attribute::ExtendedAttributeList;
 use crate::common::{Identifier, Parenthesized};
 use crate::interface::{ConstMember, StringifierMember};
-use crate::types::{AttributedType, ReturnType};
+use crate::types::{AttributedType, Type};
 
 /// Parses the members declarations of a mixin
 pub type MixinMembers<'a> = Vec<MixinMember<'a>>;
 
 ast_types! {
     /// Parses one of the variants of a mixin member
+    #[rule("a mixin member")]
     enum MixinMember<'a> {
         Const(ConstMember<'a>),
-        /// Parses `[attributes]? stringifier? returntype identifier? (( args ));`
+        /// Parses `[attributes]? stringifier? type identifier? (( args ));`
         ///
         /// (( )) means ( ) chars
         Operation(struct OperationMixinMember<'a> {
             attributes: Option<ExtendedAttributeList<'a>>,
             stringifier: Option<term!(stringifier)>,
-            return_type: ReturnType<'a>,
+            return_type: Type<'a>,
             identifier: Option<Identifier<'a>>,
             args: Parenthesized<ArgumentList<'a>>,
             semi_colon: term!(;),

@@ -7,6 +7,7 @@ pub type ArgumentList<'a> = Punctuated<Argument<'a>, term!(,)>;
 
 ast_types! {
     /// Parses an argument. Ex: `double v1|double... v1s`
+    #[rule("an argument")]
     enum Argument<'a> {
         /// Parses `[attributes]? optional? attributedtype identifier ( = default )?`
         ///
@@ -36,6 +37,16 @@ mod test {
     use super::*;
     use crate::literal::{DecLit, DefaultValue, IntegerLit};
     use crate::Parse;
+
+    test!(should_parse_optional_single_argument_with_undefined_default { "optional any a = undefined" =>
+        "";
+        SingleArgument;
+        identifier.0 == "a";
+        default == Some(Default {
+            assign: term!(=),
+            value: DefaultValue::Undefined(term!(undefined)),
+        });
+    });
 
     test!(should_parse_single_argument { "short a" =>
         "";

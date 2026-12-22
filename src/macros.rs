@@ -1,48 +1,278 @@
+// The parsers of the parts of a token, over the text at the cursor. Which of
+// them fails isn't reported: `lex!` reports the token.
+
+pub(crate) type Lexed<'a, O> = Result<(&'a str, O), ()>;
+
+#[inline]
+pub(crate) fn tag<'a>(input: &'a str, tag: &str) -> Lexed<'a, &'a str> {
+    match input.strip_prefix(tag) {
+        Some(rest) => Ok((rest, &input[..tag.len()])),
+        None => Err(()),
+    }
+}
+
+#[inline]
+pub(crate) fn take_while(input: &str, matches: impl Fn(char) -> bool) -> Lexed<'_, &str> {
+    let end = input
+        .char_indices()
+        .find(|&(_, c)| !matches(c))
+        .map_or(input.len(), |(end, _)| end);
+    Ok((&input[end..], &input[..end]))
+}
+
+#[inline]
+pub(crate) fn take_while1(input: &str, matches: impl Fn(char) -> bool) -> Lexed<'_, &str> {
+    match take_while(input, matches) {
+        Ok((_, "")) => Err(()),
+        taken => taken,
+    }
+}
+
+#[inline]
+pub(crate) fn one_of<'a>(input: &'a str, set: &str) -> Lexed<'a, char> {
+    let mut chars = input.chars();
+    match chars.next() {
+        Some(c) if set.chars().any(|of| of == c) => Ok((chars.as_str(), c)),
+        _ => Err(()),
+    }
+}
+
+#[inline]
+pub(crate) fn char(input: &str, c: char) -> Lexed<'_, char> {
+    match input.strip_prefix(c) {
+        Some(rest) => Ok((rest, c)),
+        None => Err(()),
+    }
+}
+
 macro_rules! tag {
     ($i:expr, $tag: expr) => {
-        nom::bytes::complete::tag($tag)($i)
+        $crate::macros::tag($i, $tag)
     };
 }
 
 macro_rules! take_while {
-    ($input:expr, $submac:ident!( $($args:tt)* )) => {
-        $crate::macros::take_while!($input, (|c| $submac!(c, $($args)*)))
-    };
-    ($input:expr, $f:expr) => {
-        nom::bytes::complete::take_while($f)($input)
+    ($i:expr, $f:expr) => {
+        $crate::macros::take_while($i, $f)
     };
 }
 
 macro_rules! take_while1 {
-    ($input:expr, $submac:ident!( $($args:tt)* )) => {
-        $crate::macros::take_while1!($input, (|c| $submac!(c, $($args)*)))
-    };
-    ($input:expr, $f:expr) => {
-        nom::bytes::complete::take_while1($f)($input)
-    };
-}
-
-macro_rules! take_until {
-    ($i:expr, $substr:expr) => {
-        nom::bytes::complete::take_until($substr)($i)
+    ($i:expr, $f:expr) => {
+        $crate::macros::take_while1($i, $f)
     };
 }
 
 macro_rules! one_of {
     ($i:expr, $inp: expr) => {
-        nom::character::complete::one_of($inp)($i)
+        $crate::macros::one_of($i, $inp)
     };
 }
 
 macro_rules! char {
     ($i:expr, $c: expr) => {
-        nom::character::complete::char($c)($i)
+        $crate::macros::char($i, $c)
+    };
+}
+
+macro_rules! recognize {
+    ($i:expr, $submac:ident!( $($args:tt)* )) => {
+        match $submac!($i, $($args)*) {
+            Ok((i, _)) => Ok((i, &$i[..$i.len() - i.len()])),
+            Err(e) => Err(e),
+        }
+    };
+}
+
+/// A token: `$submac` over the text at the cursor, with the whitespace and
+/// the comments around it. It fails as a whole, where it starts, for want of
+/// `$expected`.
+macro_rules! lex {
+    ($i:expr, $expected:expr, $submac:ident!( $($args:tt)* )) => {{
+        let start = $i.skip_whitespace();
+        let text = start.rest();
+        let token: ::std::result::Result<_, ()> = $submac!(text, $($args)*);
+        match token {
+            Ok((rest, o)) => Ok((start.advance_to(rest).skip_whitespace(), o)),
+            Err(_) => Err(start.fail(&$expected)),
+        }
+    }};
+}
+
+// The combinators, each a `match` on the results of its sub-parsers. An
+// error is the furthest failure so far, so one that parsing goes on from is
+// carried forward by the input of what is parsed next.
+
+macro_rules! do_parse {
+    ($i:expr, ( $o:expr )) => {
+        Ok(($i, $o))
+    };
+    ($i:expr, $field:ident : $submac:ident!( $($args:tt)* ) >> $($rest:tt)*) => {
+        match $submac!($i, $($args)*) {
+            Err(e) => Err(e),
+            Ok((i, $field)) => do_parse!(i, $($rest)*),
+        }
+    };
+    ($i:expr, $submac:ident!( $($args:tt)* ) >> $($rest:tt)*) => {
+        match $submac!($i, $($args)*) {
+            Err(e) => Err(e),
+            Ok((i, _)) => do_parse!(i, $($rest)*),
+        }
+    };
+}
+
+macro_rules! alt {
+    ($i:expr, $submac:ident!( $($args:tt)* ) $(=> { $gen:expr })? $(| $($rest:tt)+)?) => {
+        match $submac!($i, $($args)*) {
+            Ok((i, o)) => Ok((i, alt!(@gen o $(, $gen)?))),
+            Err(e) => alt!(@failed $i, e $(, $($rest)+)?),
+        }
+    };
+    (@gen $o:expr) => {
+        $o
+    };
+    (@gen $o:expr, $gen:expr) => {
+        $gen($o)
+    };
+    // The alternatives after one that failed with `$e`, which is the error
+    // of them all where none is left.
+    (@failed $i:expr, $e:expr) => {
+        Err($e)
+    };
+    (@failed
+        $i:expr, $e:expr,
+        $submac:ident!( $($args:tt)* ) $(=> { $gen:expr })? $(| $($rest:tt)+)?
+    ) => {{
+        let first = $e;
+        let i = $crate::error::Backtrack::carry($i, first);
+        match $submac!(i, $($args)*) {
+            Ok((i, o)) => Ok((i, alt!(@gen o $(, $gen)?))),
+            Err(e) => {
+                let e = $crate::error::Backtrack::either(i, first, e);
+                alt!(@failed $i, e $(, $($rest)+)?)
+            }
+        }
+    }};
+}
+
+macro_rules! opt {
+    ($i:expr, $submac:ident!( $($args:tt)* )) => {
+        match $submac!($i, $($args)*) {
+            Ok((i, o)) => Ok((i, Some(o))),
+            Err(e) => Ok(($crate::error::Backtrack::carry($i, e), None)),
+        }
+    };
+}
+
+macro_rules! cond {
+    ($i:expr, $cond:expr, $submac:ident!( $($args:tt)* )) => {
+        if $cond {
+            match $submac!($i, $($args)*) {
+                Ok((i, o)) => Ok((i, Some(o))),
+                Err(e) => Err(e),
+            }
+        } else {
+            Ok(($i, None))
+        }
+    };
+}
+
+macro_rules! map {
+    ($i:expr, $submac:ident!( $($args:tt)* ), $g:expr) => {
+        match $submac!($i, $($args)*) {
+            // `Result::map` gives a closure `$g` the type of its argument.
+            Ok((i, o)) => Ok(o).map($g).map(|o| (i, o)),
+            Err(e) => Err(e),
+        }
+    };
+}
+
+macro_rules! terminated {
+    ($i:expr, $submac:ident!( $($args:tt)* ), $submac2:ident!( $($args2:tt)* )) => {
+        do_parse!($i, o: $submac!($($args)*) >> $submac2!($($args2)*) >> (o))
+    };
+}
+
+macro_rules! many0 {
+    ($i:expr, $submac:ident!( $($args:tt)* )) => {{
+        let mut i = $i;
+        let mut acc = Vec::with_capacity(4);
+        loop {
+            match $submac!(i, $($args)*) {
+                Err(e) => break Ok(($crate::error::Backtrack::carry(i, e), acc)),
+                Ok((i1, o)) => {
+                    // A parser that consumes nothing would loop forever.
+                    if i1.offset() == i.offset() {
+                        break Err(i1.stuck());
+                    }
+                    i = i1;
+                    acc.push(o);
+                }
+            }
+        }
+    }};
+}
+
+macro_rules! separated_list {
+    ($i:expr, $sep:ident!( $($sep_args:tt)* ), $submac:ident!( $($args:tt)* )) => {
+        match $submac!($i, $($args)*) {
+            Err(e) => Ok(($crate::error::Backtrack::carry($i, e), Vec::new())),
+            Ok((i, o)) => {
+                separated_list!(@rest $i, i, o, $sep!($($sep_args)*), $submac!($($args)*))
+            }
+        }
+    };
+    // The rest of a list whose first element `$o` left `$i` of `$start`. A
+    // first element or a separator that consumes nothing is an error.
+    (@rest
+        $start:expr, $i:expr, $o:expr,
+        $sep:ident!( $($sep_args:tt)* ), $submac:ident!( $($args:tt)* )
+    ) => {{
+        let mut i = $i;
+        let mut res = Vec::new();
+        if i.offset() == $start.offset() {
+            Err(i.stuck())
+        } else {
+            res.push($o);
+            loop {
+                match $sep!(i, $($sep_args)*) {
+                    Err(e) => break Ok(($crate::error::Backtrack::carry(i, e), res)),
+                    Ok((i1, _)) => {
+                        if i1.offset() == i.offset() {
+                            break Err(i1.stuck());
+                        }
+                        match $submac!(i1, $($args)*) {
+                            // The separator of an element that fails is left unparsed.
+                            Err(e) => break Ok(($crate::error::Backtrack::carry(i, e), res)),
+                            Ok((i2, o)) => {
+                                if i2.offset() == i.offset() {
+                                    break Err(i2.stuck());
+                                }
+                                res.push(o);
+                                i = i2;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }};
+}
+
+macro_rules! separated_nonempty_list {
+    ($i:expr, $sep:ident!( $($sep_args:tt)* ), $submac:ident!( $($args:tt)* )) => {
+        match $submac!($i, $($args)*) {
+            Err(e) => Err(e),
+            Ok((i, o)) => {
+                separated_list!(@rest $i, i, o, $sep!($($sep_args)*), $submac!($($args)*))
+            }
+        }
     };
 }
 
 macro_rules! parser {
     ($submac:ident!( $($args:tt)* )) => {
-        fn parse(input: &'a str) -> $crate::IResult<&'a str, Self> {
+        fn parse_at(input: $crate::Cursor<'a>) -> $crate::Result<($crate::Cursor<'a>, Self), $crate::Failure> {
             $submac!(input, $($args)*)
         }
     };
@@ -50,7 +280,21 @@ macro_rules! parser {
 
 macro_rules! weedle {
     ($i:expr, $t:ty) => {
-        <$t as $crate::Parse<'a>>::parse($i)
+        <$t as $crate::Parse<'a>>::parse_at($i)
+    };
+}
+
+/// The parser `$parsed` of input `$i` as the grammar rule it is named, if it
+/// is: nothing of a named rule found, the rule is what was expected.
+macro_rules! rule {
+    ([], $i:expr, $parsed:expr) => {
+        $parsed
+    };
+    ([$rule:literal], $i:expr, $parsed:expr) => {
+        match $parsed {
+            Ok(o) => Ok(o),
+            Err(e) => Err($i.rule(e, &$crate::Expected::Rule($rule))),
+        }
     };
 }
 
@@ -61,6 +305,51 @@ macro_rules! ast_types {
     (@extract_type enum $name:ident $($rest:tt)*) => ($name);
 
     () => ();
+
+    // An item named as a grammar rule, which is what is expected where
+    // nothing of it is found.
+    (
+        $(#[doc = $doc:literal])*
+        #[rule($rule:literal)]
+        $(#[$attr:meta])*
+        struct $name:ident<'a> {
+            $($fields:tt)*
+        }
+        $($rest:tt)*
+    ) => (
+        __ast_struct! {
+            @launch_pad
+            $(#[doc = $doc])*
+            $(#[$attr])*
+            $name
+            [ 'a ]
+            [ ]
+            [ $rule ]
+            { $($fields)* }
+        }
+        ast_types!($($rest)*);
+    );
+    (
+        $(#[doc = $doc:literal])*
+        #[rule($rule:literal)]
+        $(#[$attr:meta])*
+        enum $name:ident<'a> {
+            $($variants:tt)*
+        }
+        $($rest:tt)*
+    ) => (
+        __ast_enum! {
+            @launch_pad
+            $(#[doc = $doc])*
+            $(#[$attr])*
+            $name
+            [ 'a ]
+            [ $rule ]
+            { $($variants)* }
+        }
+        ast_types!($($rest)*);
+    );
+
     (
         $(#[$attr:meta])*
         struct $name:ident<'a> {
@@ -73,6 +362,7 @@ macro_rules! ast_types {
             $(#[$attr])*
             $name
             [ 'a ]
+            [ ]
             [ ]
             { $($fields)* }
         }
@@ -91,6 +381,7 @@ macro_rules! ast_types {
             $name
             [$($generics)+]
             [$($bounds)+]
+            [ ]
             { $($fields)* }
         }
         ast_types!($($rest)*);
@@ -106,6 +397,7 @@ macro_rules! ast_types {
             @launch_pad
             $(#[$attr])*
             $name
+            [ ]
             [ ]
             [ ]
             { $($fields)* }
@@ -158,6 +450,7 @@ macro_rules! ast_types {
             $(#[$attr])*
             $name
             [ 'a ]
+            [ ]
             { $($variants)* }
         }
         ast_types!($($rest)*);
@@ -173,6 +466,7 @@ macro_rules! ast_types {
             @launch_pad
             $(#[$attr])*
             $name
+            [ ]
             [ ]
             { $($variants)* }
         }
@@ -192,9 +486,7 @@ macro_rules! __ast_tuple_struct {
         pub struct $name<$($maybe_a)*>(pub $inner);
 
         impl<'a> $crate::Parse<'a> for $name<$($maybe_a)*> {
-            fn parse(input: &'a str) -> $crate::IResult<&'a str, Self> {
-                use $crate::nom::lib::std::result::Result::*;
-
+            fn parse_at(input: $crate::Cursor<'a>) -> $crate::Result<($crate::Cursor<'a>, Self), $crate::Failure> {
                 match $submac!(input, $($args)*) {
                     Err(e) => Err(e),
                     Ok((i, inner)) => Ok((i, $name(inner))),
@@ -269,15 +561,12 @@ macro_rules! __ast_struct {
         { $i:expr, $($field:ident)* }
         { }
     ) => ({
-        use $crate::nom::lib::std::result::Result::Ok;
         Ok(($i, Self { $($field,)* }))
     });
     (@build_parser
         { $i:expr, $($prev:tt)* }
         { $field:ident : $type:ty = $submac:ident!( $($args:tt)* ), $($rest:tt)* }
     ) => ({
-        use $crate::nom::lib::std::result::Result::*;
-
         match $submac!($i, $($args)*) {
             Err(e) => Err(e),
             Ok((i, $field)) => {
@@ -317,6 +606,7 @@ macro_rules! __ast_struct {
         $name:ident
         [ ]
         [ ]
+        [ $($rule:literal)? ]
         { $($fields:tt)* }
     ) => {
         __ast_struct! {
@@ -330,12 +620,12 @@ macro_rules! __ast_struct {
         }
 
         impl<'a> $crate::Parse<'a> for $name {
-            fn parse(input: &'a str) -> $crate::IResult<&'a str, Self> {
-                __ast_struct! {
+            fn parse_at(input: $crate::Cursor<'a>) -> $crate::Result<($crate::Cursor<'a>, Self), $crate::Failure> {
+                rule!([$($rule)?], input, __ast_struct! {
                     @build_parser
                     { input, }
                     { $($fields)* }
-                }
+                })
             }
         }
     };
@@ -345,6 +635,7 @@ macro_rules! __ast_struct {
         $name:ident
         [ 'a ]
         [ ]
+        [ $($rule:literal)? ]
         { $($fields:tt)* }
     ) => {
         __ast_struct! {
@@ -358,12 +649,12 @@ macro_rules! __ast_struct {
         }
 
         impl<'a> $crate::Parse<'a> for $name<'a> {
-            fn parse(input: &'a str) -> $crate::IResult<&'a str, Self> {
-                __ast_struct! {
+            fn parse_at(input: $crate::Cursor<'a>) -> $crate::Result<($crate::Cursor<'a>, Self), $crate::Failure> {
+                rule!([$($rule)?], input, __ast_struct! {
                     @build_parser
                     { input, }
                     { $($fields)* }
-                }
+                })
             }
         }
     };
@@ -373,6 +664,7 @@ macro_rules! __ast_struct {
         $name:ident
         [$($generics:ident)+]
         [$($bounds:tt)+]
+        [ $($rule:literal)? ]
         { $($fields:tt)* }
     ) => {
         __ast_struct! {
@@ -386,12 +678,12 @@ macro_rules! __ast_struct {
         }
 
         impl<'a, $($generics),+> $crate::Parse<'a> for $name<$($generics),+> where $($bounds)+ {
-            fn parse(input: &'a str) -> $crate::IResult<&'a str, Self> {
-                __ast_struct! {
+            fn parse_at(input: $crate::Cursor<'a>) -> $crate::Result<($crate::Cursor<'a>, Self), $crate::Failure> {
+                rule!([$($rule)?], input, __ast_struct! {
                     @build_parser
                     { input, }
                     { $($fields)* }
-                }
+                })
             }
         }
     };
@@ -489,13 +781,15 @@ macro_rules! __ast_enum {
     );
 
     (@build_parse
-        { $name:ident [ $($maybe_a:tt)* ] $($member:ty)* }
+        { $name:ident [ $($maybe_a:tt)* ] [ $($rule:literal)? ] $($member:ty)* }
         { }
     ) => (
         impl<'a> $crate::Parse<'a> for $name<$($maybe_a)*> {
-            parser!(alt!(
-                $(weedle!($member) => {From::from})|*
-            ));
+            fn parse_at(input: $crate::Cursor<'a>) -> $crate::Result<($crate::Cursor<'a>, Self), $crate::Failure> {
+                rule!([$($rule)?], input, alt!(input,
+                    $(weedle!($member) => {From::from})|*
+                ))
+            }
         }
     );
     (@build_parse
@@ -523,6 +817,7 @@ macro_rules! __ast_enum {
         $(#[$attr:meta])*
         $name:ident
         [ $($maybe_a:tt)* ]
+        [ $($rule:literal)? ]
         { $($variants:tt)* }
     ) => (
         __ast_enum! {
@@ -545,7 +840,7 @@ macro_rules! __ast_enum {
 
         __ast_enum! {
             @build_parse
-            { $name [ $($maybe_a)* ] }
+            { $name [ $($maybe_a)* ] [ $($rule)? ] }
             { $($variants)* }
         }
     );

@@ -8,6 +8,7 @@ pub type UnionType<'a> = Parenthesized<Punctuated<UnionMemberType<'a>, term!(or)
 
 ast_types! {
     /// Parses either single type or a union type
+    #[rule("a type")]
     enum Type<'a> {
         /// Parses one of the single types
         Single(enum SingleType<'a> {
@@ -17,14 +18,18 @@ ast_types! {
         Union(MayBeNull<UnionType<'a>>),
     }
 
-    // Parses any single non-any type
+    /// Parses any single non-any type
+    #[rule("a type")]
     enum NonAnyType<'a> {
+        // Tried first, as what most operations return.
+        Undefined(MayBeNull<term!(undefined)>),
         Promise(PromiseType<'a>),
         Integer(MayBeNull<IntegerType>),
         FloatingPoint(MayBeNull<FloatingPointType>),
         Boolean(MayBeNull<term!(boolean)>),
         Byte(MayBeNull<term!(byte)>),
         Octet(MayBeNull<term!(octet)>),
+        Bigint(MayBeNull<term!(bigint)>),
         ByteString(MayBeNull<term!(ByteString)>),
         DOMString(MayBeNull<term!(DOMString)>),
         USVString(MayBeNull<term!(USVString)>),
@@ -85,10 +90,10 @@ ast_types! {
         q_mark: Option<term::QMark>,
     }
 
-    /// Parses a `Promise<Type|undefined>` type
+    /// Parses a `Promise<Type>` type
     struct PromiseType<'a> {
         promise: term!(Promise),
-        generics: Generics<Box<ReturnType<'a>>>,
+        generics: Generics<Box<Type<'a>>>,
     }
 
     /// Parses `unsigned? short|long|(long long)`
@@ -152,19 +157,15 @@ ast_types! {
     }
 
     /// Parses a const type
+    #[rule("a type")]
     enum ConstType<'a> {
         Integer(MayBeNull<IntegerType>),
         FloatingPoint(MayBeNull<FloatingPointType>),
         Boolean(MayBeNull<term!(boolean)>),
         Byte(MayBeNull<term!(byte)>),
         Octet(MayBeNull<term!(octet)>),
+        Bigint(MayBeNull<term!(bigint)>),
         Identifier(MayBeNull<Identifier<'a>>),
-    }
-
-    /// Parses the return type which may be `undefined` or any given Type
-    enum ReturnType<'a> {
-        Undefined(term!(undefined)),
-        Type(Type<'a>),
     }
 
     /// Parses `[attributes]? type`
@@ -197,31 +198,27 @@ mod test {
     });
 
     test_variants!(
-        ReturnType {
-            Undefined == "undefined",
-            Type == "any",
-        }
-    );
-
-    test_variants!(
         ConstType {
             Integer == "short",
             FloatingPoint == "float",
             Boolean == "boolean",
             Byte == "byte",
             Octet == "octet",
+            Bigint == "bigint",
             Identifier == "name",
         }
     );
 
     test_variants!(
         NonAnyType {
+            Undefined == "undefined",
             Promise == "Promise<long>",
             Integer == "long",
             FloatingPoint == "float",
             Boolean == "boolean",
             Byte == "byte",
             Octet == "octet",
+            Bigint == "bigint",
             ByteString == "ByteString",
             DOMString == "DOMString",
             USVString == "USVString",
@@ -390,6 +387,59 @@ mod test {
         AttributedType;
         attributes.is_some();
     });
+
+    #[test]
+    fn should_parse_bigint_and_undefined_types() {
+        use crate::types::{ConstType, NonAnyType, PromiseType, SingleType, Type};
+
+        let non_any = |type_| Type::Single(SingleType::NonAny(type_));
+        let undefined = |q_mark| {
+            NonAnyType::Undefined(MayBeNull {
+                type_: term!(undefined),
+                q_mark,
+            })
+        };
+
+        assert_eq!(
+            Type::parse("bigint?"),
+            Ok((
+                "",
+                non_any(NonAnyType::Bigint(MayBeNull {
+                    type_: term!(bigint),
+                    q_mark: Some(term!(?)),
+                }))
+            ))
+        );
+        assert_eq!(Type::parse("undefined"), Ok(("", non_any(undefined(None)))));
+        assert_eq!(
+            Type::parse("undefined?"),
+            Ok(("", non_any(undefined(Some(term!(?))))))
+        );
+        let (rem, promise) = PromiseType::parse("Promise<undefined>").unwrap();
+        assert_eq!(rem, "");
+        assert_eq!(*promise.generics.body, non_any(undefined(None)));
+        assert_eq!(
+            ConstType::parse("bigint"),
+            Ok((
+                "",
+                ConstType::Bigint(MayBeNull {
+                    type_: term!(bigint),
+                    q_mark: None,
+                })
+            ))
+        );
+        // A name that a keyword starts is an identifier.
+        assert_eq!(
+            Type::parse("bigintish undefinedness"),
+            Ok((
+                "undefinedness",
+                non_any(NonAnyType::Identifier(MayBeNull {
+                    type_: Identifier("bigintish"),
+                    q_mark: None,
+                }))
+            ))
+        );
+    }
 
     test!(should_parse_type_as_identifier { "DOMStringMap" =>
         // if type is not parsed as identifier, it is parsed as `DOMString` and 'Map' is left

@@ -6,31 +6,26 @@ macro_rules! generate_terms {
             pub struct $typ;
 
             impl<'a> $crate::Parse<'a> for $typ {
-                parser!(do_parse!(
-                    ws!(tag!($tok)) >>
-                    ($typ)
+                parser!(map!(
+                    lex!($crate::Expected::Token($tok), tag!($tok)),
+                    |_| $typ
                 ));
             }
         )*
     };
 }
 
+// A name isn't followed by what would go on an identifier.
 macro_rules! ident_tag (
     ($i:expr, $tok:expr) => (
-        {
-            match tag!($i, $tok) {
-                Err(e) => Err(e),
-                Ok((i, o)) => {
-                    use nom::{character::is_alphanumeric, Err as NomErr, error::ErrorKind};
-                    let mut res = Ok((i, o));
-                    if let Some(&c) = i.as_bytes().first() {
-                        if is_alphanumeric(c) || c == b'_' || c == b'-' {
-                            res = Err(NomErr::Error(($i, ErrorKind::Tag)));
-                        }
-                    }
-                    res
-                },
-            }
+        match tag!($i, $tok) {
+            Err(e) => Err(e),
+            Ok((i, o)) => match i.as_bytes().first() {
+                Some(&c) if c.is_ascii_alphanumeric() || c == b'_' || c == b'-' => {
+                    Err(())
+                }
+                _ => Ok((i, o)),
+            },
         }
     )
 );
@@ -43,9 +38,9 @@ macro_rules! generate_terms_for_names {
             pub struct $typ;
 
             impl<'a> $crate::Parse<'a> for $typ {
-                parser!(do_parse!(
-                    ws!(ident_tag!($tok)) >>
-                    ($typ)
+                parser!(map!(
+                    lex!($crate::Expected::Token($tok), ident_tag!($tok)),
+                    |_| $typ
                 ));
             }
         )*
@@ -213,6 +208,9 @@ generate_terms_for_names! {
 
     /// Represents the terminal symbol `any`
     Any => "any",
+
+    /// Represents the terminal symbol `bigint`
+    Bigint => "bigint",
 
     /// Represents the terminal symbol `boolean`
     Boolean => "boolean",
@@ -481,6 +479,9 @@ macro_rules! term {
     (any) => {
         $crate::term::Any
     };
+    (bigint) => {
+        $crate::term::Bigint
+    };
     (boolean) => {
         $crate::term::Boolean
     };
@@ -690,6 +691,7 @@ mod test {
         nan, NaN, "NaN";
         usvstring, USVString, "USVString";
         any, Any, "any";
+        bigint, Bigint, "bigint";
         boolean, Boolean, "boolean";
         byte, Byte, "byte";
         double, Double, "double";
